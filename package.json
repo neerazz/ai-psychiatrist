@@ -1,36 +1,67 @@
 {
-  "name": "ai-psychiatrist",
-  "version": "2.0.0",
-  "description": "Voice-first AI psychiatrist with multi-agent architecture",
-  "main": "dist/index.js",
+  "name": "psychiatrist-app",
+  "version": "0.1.0",
+  "private": true,
   "type": "module",
-  "scripts": {
-    "build": "tsc",
-    "start": "node dist/index.js",
-    "dev": "npx tsx src/index.ts",
-    "dev:sidecar": "npx tsx server/index.ts",
-    "dev:client": "cd client && npm run dev",
-    "dev:web": "npx concurrently --names sidecar,client --prefix-colors yellow,cyan \"npm run dev:sidecar\" \"npm run dev:client\""
-  },
+  "description": "Voice-driven, multi-agent simulated psychiatry session (Claude agents + switchable Gemini/OpenAI voice).",
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "dev": "concurrently -n server,web -c blue,magenta \"npm:dev:server\" \"npm:dev:web\"",
+    "dev:server": "tsx watch server/index.ts",
+    "dev:web": "vite",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "build": "vite build && tsc -p tsconfig.server.json",
+    "start": "node dist/server/index.js"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.71.2",
-    "@google/genai": "^1.40.0",
-    "@google/generative-ai": "^0.24.1",
-    "@types/cors": "^2.8.19",
-    "@types/express": "^5.0.6",
-    "concurrently": "^9.2.1",
-    "cors": "^2.8.6",
-    "dotenv": "^17.2.3",
-    "express": "^5.2.1",
-    "nodejs-whisper": "^0.2.9",
-    "openai": "^6.16.0"
+    "@fastify/static": "^10.1.3",
+    "@fastify/websocket": "^11.0.0",
+    "@google/genai": "^1.0.0",
+    "@langchain/anthropic": "^1.5.8",
+    "@langchain/core": "^1.2.9",
+    "@langchain/google-genai": "^2.3.0",
+    "@langchain/langgraph": "^1.4.12",
+    "@langchain/langgraph-checkpoint": "^1.1.5",
+    "@langchain/langgraph-sdk": "^1.9.31",
+    "@langchain/ollama": "^1.3.0",
+    "@langchain/openai": "^1.5.10",
+    "deepagents": "^1.13.0",
+    "dotenv": "^16.4.0",
+    "fastify": "^5.12.8",
+    "langchain": "^1.5.10",
+    "langsmith": "^0.7.17",
+    "openai": "^7.5.0",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^25.0.9",
+    "@testing-library/jest-dom": "^6.8.0",
+    "@testing-library/react": "^16.3.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.1.10",
+    "@types/react-dom": "^19.1.7",
+    "@vitejs/plugin-react": "^6.1.0",
+    "concurrently": "^9.2.1",
+    "jsdom": "^30.0.1",
     "tsx": "^4.19.0",
-    "typescript": "^5.9.3"
+    "typescript": "^5.6.0",
+    "vite": "^8.4.2",
+    "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "undici": ">=8.14.1",
+    "fast-uri": ">=4.2.4",
+    "brace-expansion": ">=5.1.4",
+    "glob": ">=14.0.6",
+    "minimatch": ">=11.0.12",
+    "shell-quote": ">=1.12.0",
+    "source-map-js": ">=1.2.2",
+    "ws": ">=8.23.1",
+    "@vitest/mocker": ">=4.1.12"
   }
 }

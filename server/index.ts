@@ -1,94 +1,70 @@
-import express from 'express';
-import cors from 'cors';
-import dotenv from 'dotenv';
-import { loadExternalContext } from '../src/context.js';
-import { saveSession, loadPastSessions, loadPastTopicBuckets } from '../src/session.js';
+import { journalRoot } from "./session/journal.js";
+import { existsSync } from "node:fs";
+import Fastify from "fastify";
+import websocket from "@fastify/websocket";
+import fastifyStatic from "@fastify/static";
+import { assertAgentsConfigured, config } from "./config.js";
+import { checkRoles } from "./agents/prompt-loader.js";
+import { getVoiceProvider } from "./voice/provider.js";
+import { authorized, handleConnection } from "./ws/handler.js";
 
-dotenv.config();
+import { listAvailableModels } from "./deepagents/runtime.js";
 
-const app = express();
-app.use(cors());
-app.use(express.json({ limit: '10mb' }));
+async function main(): Promise<void> {
+  await journalRoot();
+  assertAgentsConfigured();
+  const credential = process.env.SESSION_TOKEN ?? "";
+  if (!/^[\w-]{32,128}$/.test(credential)) {
+    console.error("Set SESSION_TOKEN to 32–128 random letters, digits, underscores or hyphens.");
+    throw new Error("Invalid session credential");
+  }
+  if (!["browser", "gemini", "openai"].includes(config.voice.provider)) throw new Error("Invalid voice provider");
+  await checkRoles();
+  await getVoiceProvider();
 
-const DATA_DIR = process.env.DATA_DIR || './data/sessions';
-const CONTEXT_PATHS = (process.env.EXTERNAL_CONTEXT_PATHS || '')
-  .split(',')
-  .map((p: string) => p.trim())
-  .filter(Boolean);
+  const app = Fastify({ logger: false });
+  await app.register(websocket, { options: { maxPayload: 8 * 1024 * 1024 } });
+  app.addHook("onSend", async (_request, reply, payload) => {
+    reply.header("X-Frame-Options", "DENY").header("Cache-Control", "no-store");
+    return payload;
+  });
 
-// Health check
-app.get('/api/health', (_req, res) => {
-  res.json({ ok: true });
-});
+  app.get("/api/health", async () => ({
+    ok: true,
+    runtime: "deepagents-typescript",
+    voiceProvider: config.voice.provider,
+  }));
+  app.get("/api/models", async () => ({ models: listAvailableModels(), voiceProvider: config.voice.provider }));
 
-// Serve config from .env so the client auto-configures on startup
-app.get('/api/config', (_req, res) => {
-  const model = process.env.AI_MODEL || 'claude-sonnet-4-5';
-  let provider = 'anthropic';
-  let apiKey = '';
 
-  if (model.startsWith('claude')) {
-    provider = 'anthropic';
-    apiKey = process.env.ANTHROPIC_API_KEY || '';
-  } else if (model.startsWith('gpt')) {
-    provider = 'openai';
-    apiKey = process.env.OPENAI_API_KEY || '';
-  } else if (model.startsWith('gemini')) {
-    provider = 'google';
-    apiKey = process.env.GEMINI_API_KEY || '';
+  await app.register(async (f) => {
+    f.get("/ws", {
+      websocket: true,
+      preValidation: async (request, reply) => {
+        if (!authorized(request.headers, config.port, credential)) return reply.code(403).send();
+      },
+    }, (socket) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      void handleConnection(socket as any);
+    });
+  });
+
+  if (existsSync(config.paths.webDist)) {
+    await app.register(fastifyStatic, { root: config.paths.webDist, prefix: "/" });
+  } else {
+    app.get("/", async () => ({
+      message:
+        "Server running. In dev, open the Vite dev server (npm run dev → http://localhost:5173). " +
+        "For production, build the frontend with `npm run build`.",
+    }));
   }
 
-  res.json({ provider, model, apiKey });
-});
+  await app.listen({ port: config.port, host: "127.0.0.1" });
+  app.log.info(`Voice provider: ${config.voice.provider}`);
+}
 
-// Load external context
-app.get('/api/context', async (_req, res) => {
-  try {
-    const context = await loadExternalContext(CONTEXT_PATHS);
-    res.json({ context });
-  } catch (err) {
-    console.error('[server] Error loading context:', err);
-    res.json({ context: '' });
-  }
-});
+main().catch(() => {
+  console.error("Server configuration or startup failed.");
 
-// Load recent session summaries
-app.get('/api/sessions/recent', async (_req, res) => {
-  try {
-    const summaries = await loadPastSessions(DATA_DIR, 3);
-    res.json({ summaries });
-  } catch (err) {
-    console.error('[server] Error loading sessions:', err);
-    res.json({ summaries: '' });
-  }
-});
-
-// Load topic buckets from past sessions (for carry-over)
-app.get('/api/sessions/topics', async (_req, res) => {
-  try {
-    const buckets = await loadPastTopicBuckets(DATA_DIR, 3);
-    res.json({ buckets });
-  } catch (err) {
-    console.error('[server] Error loading topic buckets:', err);
-    res.json({ buckets: [] });
-  }
-});
-
-// Save a session (now includes topicBucket)
-app.post('/api/sessions', async (req, res) => {
-  try {
-    const { messages, summary, topicBucket } = req.body;
-    const sessionDir = await saveSession(messages, summary, DATA_DIR, topicBucket);
-    res.json({ sessionDir });
-  } catch (err) {
-    console.error('[server] Error saving session:', err);
-    res.status(500).json({ error: 'Failed to save session' });
-  }
-});
-
-const PORT = 3001;
-app.listen(PORT, () => {
-  console.log(`[sidecar] File I/O server running on http://localhost:${PORT}`);
-  console.log(`[sidecar] Context paths: ${CONTEXT_PATHS.length} configured`);
-  console.log(`[sidecar] Data dir: ${DATA_DIR}`);
+  process.exit(1);
 });

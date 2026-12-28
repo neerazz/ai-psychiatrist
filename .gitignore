@@ -1,32 +1,11 @@
-# Dependencies
 node_modules/
-
-# Build output
 dist/
-
-# Environment (contains API keys)
-.env
-.env.local
-.env.*.local
-
-# Session data (personal/sensitive)
-data/sessions/
-
-# OS files
-.DS_Store
-Thumbs.db
-
-# IDE
-.idea/
-.vscode/
-*.swp
-*.swo
-
-# Logs
+.env*
+config/
+sessions/
+journal/
 *.log
-npm-debug.log*
-
-# AI models (if downloaded locally)
-*.gguf
-*.bin
-*.safetensors
+*.wav
+*.mp3
+*.jsonl
+coverage/
