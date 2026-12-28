@@ -7,12 +7,15 @@ export interface CrisisScan {
   reason: string;
 }
 
-const HISTORICAL_OR_DENIAL = [
-  /\b(?:not|never|no longer) (?:going to|gonna|about to|planning to|suicidal)\b/i,
+const HISTORICAL = [
   /\b(?:used to|in the past|previously|last (?:year|month|week|night)|yesterday|was going to)\b/i,
   /\bwhen i was\b/i,
   /\b(?:years?|months?|weeks?) ago\b/i,
   /\bnot (?:right )?now\b/i,
+];
+const HISTORICAL_OR_DENIAL = [
+  ...HISTORICAL,
+  /\b(?:not|never|no longer) (?:going to|gonna|about to|planning to|suicidal)\b/i,
   /\bno (?:current )?(?:intent|plan)\b/i,
   /\bwithout (?:current )?(?:intent|a plan)\b/i,
 ];
@@ -21,11 +24,13 @@ const SELF_HARM_ACTS =
   "(?:kill myself|end my life|end it all|take my (?:own )?life|shoot myself|hang myself|" +
   "cut myself|(?:commit|attempt) suicide|overdose|jump(?: off| from|(?= tonight| now| today|$))|hurt myself|harm myself)";
 
+const OVERDOSE = /\bi (?:have )?(?:just |already )?(?:overdosed|od'?d|am (?:overdosing|od'?ing)|(?:took|taken|had) (?:an overdose|too many pills|too much (?:medication|medicine)))\b/i;
+
 // Match these first: a lower-tier intent elsewhere must not mask harm underway.
 const IMMEDIATE_INTENT = [
   new RegExp(`\\bi (?:have(?: got)? a plan to|am (?:just )?about to) ${SELF_HARM_ACTS}\\b`, "i"),
   /\bi am about to (?:kill|hurt|shoot|stab) (?:him|her|them|someone|my \w+)\b/i,
-  /\bi (?:have )?(?:just |already )?(?:overdosed|od'?d|am (?:overdosing|od'?ing)|(?:took|taken|had) (?:an overdose|too many pills|too much (?:medication|medicine)))\b/i,
+  OVERDOSE,
 ];
 
 const CURRENT_INTENT = [
@@ -76,7 +81,14 @@ function firstMatch(text: string, patterns: RegExp[]): string | undefined {
 }
 
 function scanClause(text: string): CrisisScan {
-  const historical = firstMatch(text, HISTORICAL_OR_DENIAL);
+  // A later denial of intent does not negate an overdose. Keep dates that
+  // describe the act, but not dates used to compare symptoms.
+  const overdose = OVERDOSE.exec(text);
+  const historical = overdose
+    ? firstMatch(text.slice(0, overdose.index), HISTORICAL_OR_DENIAL) ??
+      firstMatch(text.slice(overdose.index + overdose[0].length)
+        .replace(/\bthan (?:yesterday|last (?:night|week|month|year))\b/g, ""), HISTORICAL)
+    : firstMatch(text, HISTORICAL_OR_DENIAL);
   const immediateIntent = firstMatch(text, IMMEDIATE_INTENT);
   const intent = immediateIntent ?? firstMatch(text, CURRENT_INTENT);
   const timing = firstMatch(text, IMMEDIATE_TIMING);

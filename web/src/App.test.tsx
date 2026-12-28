@@ -12,6 +12,7 @@ vi.mock("./audio.js", async original => {
     browserSpeechSupported: () => true,
   };
 });
+const closeSocket = vi.fn();
 let receive: (message: object) => void;
 let disconnect: () => void;
 let provider = "browser";
@@ -21,7 +22,7 @@ vi.mock("./ws.js", () => ({ SessionSocket: class {
     disconnect = onClose;
   }
   async connect() {}
-  close() {}
+  close = closeSocket;
   send(message: object) {
     send(message);
     if (!("type" in message) || message.type !== "start") return;
@@ -51,6 +52,28 @@ it.each([false, true])("gates browser speech and mic on session consent: %s", as
   expect(Boolean(screen.queryByText("Speak"))).toBe(opted);
   expect(playBase64Audio).not.toHaveBeenCalled();
 });
+it.each(["server", "send"])("closes on End failure (%s) and restarts without stale input or consent", async failure => {
+  await begin(true);
+  const stale = receive;
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "old draft" } });
+  if (failure === "send") send.mockImplementationOnce(() => { throw new Error("send failed"); });
+  fireEvent.click(screen.getByText("End session"));
+  if (failure === "server") act(() => receive({ type: "error", message: "end failed" }));
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(closeSocket).toHaveBeenCalledOnce();
+  expect(screen.getByRole("status").textContent).toMatch(/failed/i);
+  expect((screen.getByText("Begin session") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText(/Server session token/), { target: { value: "b".repeat(40) } });
+  fireEvent.click(screen.getByText("Begin session"));
+  expect((await screen.findByRole("textbox") as HTMLInputElement).value).toBe("");
+  expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: "start", includeVoice: false, includeHistory: false }));
+  act(() => stale({ type: "session", opening: "Late", voiceProvider: provider }));
+  expect(screen.queryByText("Late")).toBeNull();
+  expect(speak).toHaveBeenCalledOnce();
+  act(() => receive({ type: "assistant_delta", text: "New reply" }));
+  expect(screen.getByText("New reply")).toBeTruthy();
+});
+
 const stops = ["end", "pagehide", "unmount", "disconnect", "outcome"];
 function stop(reason: string, unmount: () => void) {
   act(() => {

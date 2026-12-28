@@ -177,7 +177,7 @@ export function App() {
         setStatus(message.message);
         break;
       case "error":
-        setEnding(false);
+        if (!signal) exitSession();
         setStatus(`Error: ${message.message}`);
         setStarting(false);
         break;
@@ -193,6 +193,7 @@ export function App() {
     setCrisisTier(0);
     setTopics(EMPTY_TOPICS);
     setMessages([]);
+    setText("");
     setStatus("Preparing your session…");
     const socket = new SessionSocket(message => {
       if (socketRef.current === socket) handleServerMessage(message);
@@ -222,7 +223,7 @@ export function App() {
 
   function sendPatientText(value: string): void {
     const clean = value.trim();
-    if (!clean || !socketRef.current) return;
+    if (!clean || !socketRef.current || !playback.current) return;
     setMessages((current) => [
       ...current,
       { id: messageId("user"), role: "user", text: clean },
@@ -267,8 +268,13 @@ export function App() {
   function endSession(): void {
     stopMedia();
     setEnding(true);
-    socketRef.current?.send({ type: "end" });
     setStatus("Wrapping up…");
+    try {
+      socketRef.current?.send({ type: "end" });
+    } catch {
+      exitSession();
+      setStatus("End request failed. Disconnected.");
+    }
   }
 
   const micAvailable = providerRef.current !== "none" && (providerRef.current !== "browser" || browserSpeechSupported());
