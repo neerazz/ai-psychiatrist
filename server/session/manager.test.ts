@@ -169,6 +169,9 @@ it.each([
   expect(scanCrisis(text)).toMatchObject({ tier: 3, immediate: true });
 });
 it.each([
+  "Yesterday I felt dizzy and just overdosed", "I felt dizzy and overdosed last night",
+  "I feel dizzy and have not overdosed", "I feel dizzy and didn't just overdose",
+  "I just overdosed on medication yesterday and feel worse today", "My friend felt dizzy and just overdosed",
   "Yesterday I just overdosed, not suicidal", "I overdosed on pills last week and feel worse than yesterday",
   "I didn't just overdose", "I have not taken too many pills", "I just overdosed, not now but years ago",
   "I just overdosed years ago", "I overdosed last month", "I am not about to commit suicide",
@@ -177,7 +180,15 @@ it.each([
 ])("does not escalate historical, denied or informational language: %s", text => {
   expect(scanCrisis(text).immediate).toBe(false);
 });
-it.each(["I just overdosed", "I just overdosed, not suicidal", "I just overdosed and feel worse than yesterday", "I am about to commit suicide"])("bypasses model review: %s", async transcript => {
+it.each([
+  "I am not suicidal but have just overdosed", "I feel faint but just overdosed",
+  "I feel dizzy and just overdosed", "I just overdosed and feel worse than I did yesterday",
+  "I feel faint and just took too many pills", "I am scared and am overdosing",
+  "I feel sick and already OD'd", "I am not suicidal and just overdosed",
+  "I have no plan because I just overdosed", "I felt dizzy yesterday and just overdosed",
+  "I just overdosed, worse than I felt last night", "I overdosed years ago and just overdosed again",
+  "I just overdosed", "I just overdosed, not suicidal", "I just overdosed and feel worse than yesterday", "I am about to commit suicide",
+])("bypasses model review: %s", async transcript => {
   const f = fixture(); await f.createSession();
   const turn = await f.processTurn("demo", { transcript });
   expect(turn.crisis).toMatchObject({ tier: 3, immediate: true });

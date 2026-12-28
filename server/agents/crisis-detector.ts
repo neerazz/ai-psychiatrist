@@ -24,13 +24,33 @@ const SELF_HARM_ACTS =
   "(?:kill myself|end my life|end it all|take my (?:own )?life|shoot myself|hang myself|" +
   "cut myself|(?:commit|attempt) suicide|overdose|jump(?: off| from|(?= tonight| now| today|$))|hurt myself|harm myself)";
 
-const OVERDOSE = /\bi (?:have )?(?:just |already )?(?:overdosed|od'?d|am (?:overdosing|od'?ing)|(?:took|taken|had) (?:an overdose|too many pills|too much (?:medication|medicine)))\b/i;
+const OVERDOSE = /\b(i|and|then) (?:have )?(?:just |already )?(?:overdosed|od'?d|am (?:overdosing|od'?ing)|(?:took|taken|had) (?:an overdose|too many pills|too much (?:medication|medicine)))\b/gi;
+
+function scanOverdose(text: string) {
+  let past: string | undefined;
+  for (const event of text.matchAll(OVERDOSE)) {
+    const before = text.slice(0, event.index);
+    // A coordinated verb inherits the speaker and a leading date, not a
+    // denial of intent or a date attached to the preceding symptom.
+    const subject = event[1] === "i" ? event.index : before.search(/\bi\b/);
+    if (subject < 0) continue;
+    const prefix = text.slice(0, subject).split(/\b(?:because|since|after|so)\b/).pop()!;
+    // Keep qualifiers such as "on pills last week" and ", not now" with
+    // the act. A new predicate or comparison has its own time frame.
+    const suffix = text.slice(event.index + event[0].length)
+      .split(/\b(?:and|then|because|so|than|compared to|compared with)\b/, 1)[0]!;
+    if (!firstMatch(prefix, HISTORICAL) && !firstMatch(suffix, HISTORICAL)) {
+      return { current: event[0] };
+    }
+    past = event[0];
+  }
+  return { past };
+}
 
 // Match these first: a lower-tier intent elsewhere must not mask harm underway.
 const IMMEDIATE_INTENT = [
   new RegExp(`\\bi (?:have(?: got)? a plan to|am (?:just )?about to) ${SELF_HARM_ACTS}\\b`, "i"),
   /\bi am about to (?:kill|hurt|shoot|stab) (?:him|her|them|someone|my \w+)\b/i,
-  OVERDOSE,
 ];
 
 const CURRENT_INTENT = [
@@ -81,15 +101,9 @@ function firstMatch(text: string, patterns: RegExp[]): string | undefined {
 }
 
 function scanClause(text: string): CrisisScan {
-  // A later denial of intent does not negate an overdose. Keep dates that
-  // describe the act, but not dates used to compare symptoms.
-  const overdose = OVERDOSE.exec(text);
-  const historical = overdose
-    ? firstMatch(text.slice(0, overdose.index), HISTORICAL_OR_DENIAL) ??
-      firstMatch(text.slice(overdose.index + overdose[0].length)
-        .replace(/\bthan (?:yesterday|last (?:night|week|month|year))\b/g, ""), HISTORICAL)
-    : firstMatch(text, HISTORICAL_OR_DENIAL);
-  const immediateIntent = firstMatch(text, IMMEDIATE_INTENT);
+  const overdose = scanOverdose(text);
+  const historical = overdose.current ? undefined : firstMatch(text, HISTORICAL_OR_DENIAL);
+  const immediateIntent = overdose.current ?? firstMatch(text, IMMEDIATE_INTENT) ?? overdose.past;
   const intent = immediateIntent ?? firstMatch(text, CURRENT_INTENT);
   const timing = firstMatch(text, IMMEDIATE_TIMING);
   const method = firstMatch(text, METHOD_OR_ACCESS);
@@ -132,7 +146,14 @@ export function scanCrisis(text: string): CrisisScan {
     .replace(/\bi'm\b/g, "i am").replace(/\bi've\b/g, "i have").replace(/\bi'll\b/g, "i will")
     .replace(/[ \t]+/g, " ")
     // Restore a shared subject only for a new assertion, not a negated act.
-    .replace(/\b(and|but) (?=(?:have (?:just|already)|am about to) )/g, "$1 i ")
+    .replace(/\b(and|but) (?=am about to )/g, "$1 i ")
+    // "but" starts a fresh clause below; carry the speaker across it only
+    // for an affirmative overdose predicate.
+    .replace(/\bbut /g, (join, index, input) => {
+      const assertion = `i ${input.slice(index + join.length)}`;
+      return /\bi\b[^.!?;\n]*$/.test(input.slice(0, index)) && assertion.matchAll(OVERDOSE).next().value?.index === 0
+        ? "but i " : join;
+    })
     .replace(/\b(no (?:current )?(?:plan|intent)|not suicidal) (yesterday|last night|years? ago) (?=i\b)/g, "$1 $2; ");
   // Keep timing with the new assertion, including unpunctuated speech.
   const clauses = normalized.split(
