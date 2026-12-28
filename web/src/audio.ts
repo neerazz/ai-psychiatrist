@@ -113,14 +113,27 @@ export function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
-export function playBase64Audio(b64: string, mimeType: string): void {
+export function playBase64Audio(b64: string, mimeType: string, signal: AbortSignal): void {
+  if (signal.aborted) return;
   const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
   const url = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
   const audio = new Audio(url);
+  let finished = false;
   const done = () => {
+    if (finished) return;
+    finished = true;
+    signal.removeEventListener("abort", stop);
+    audio.onended = audio.onerror = null;
     URL.revokeObjectURL(url);
     document.body.classList.remove("speaking");
   };
+  const stop = () => {
+    audio.pause();
+    done();
+    audio.removeAttribute("src");
+    audio.load();
+  };
+  signal.addEventListener("abort", stop, { once: true });
   audio.onended = done;
   audio.onerror = done;
   document.body.classList.add("speaking");
@@ -157,14 +170,18 @@ export function recognizeOnce(signal: AbortSignal): Promise<string> {
   });
 }
 
-export function speak(text: string): void {
+export function speak(text: string, signal: AbortSignal): void {
+  if (signal.aborted) return;
   try {
     const u = new SpeechSynthesisUtterance(text);
     u.rate = 0.98;
     u.pitch = 1;
-    u.onstart = () => document.body.classList.add("speaking");
-    u.onend = () => document.body.classList.remove("speaking");
-    u.onerror = () => document.body.classList.remove("speaking");
+    u.onstart = () => {
+      if (!signal.aborted) document.body.classList.add("speaking");
+    };
+    u.onend = u.onerror = () => {
+      if (!signal.aborted) document.body.classList.remove("speaking");
+    };
     window.speechSynthesis.speak(u);
   } catch {
     /* TTS unavailable */

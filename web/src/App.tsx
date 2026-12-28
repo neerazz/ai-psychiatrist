@@ -50,6 +50,7 @@ export function App() {
   const [recording, setRecording] = useState(false);
   const [outcome, setOutcome] = useState<SessionOutcome | null>(null);
   const socketRef = useRef<SessionSocket | null>(null);
+  const playback = useRef<AbortController | null>(null);
   const providerRef = useRef("none");
   const recorderRef = useRef(new MicRecorder());
 
@@ -58,11 +59,30 @@ export function App() {
     capture.current = null;
     recorderRef.current.cancel();
     setRecording(false);
-    document.body.classList.remove("listening", "speaking");
+    document.body.classList.remove("listening");
+  }
+
+  function stopMedia() {
+    playback.current?.abort();
+    playback.current = null;
+    if (providerRef.current === "browser") window.speechSynthesis?.cancel();
+    providerRef.current = "none";
+    document.body.classList.remove("speaking");
+    stopCapture();
+  }
+
+  function exitSession() {
+    const socket = socketRef.current;
+    socketRef.current = null;
+    stopMedia();
+    socket?.close();
+    setActive(false);
+    setStarting(false);
+    setEnding(false);
   }
 
   useEffect(() => {
-    window.addEventListener("pagehide", stopCapture);
+    window.addEventListener("pagehide", exitSession);
     let live = true;
     void fetch("/api/models")
       .then(async (response) => {
@@ -81,9 +101,8 @@ export function App() {
       });
     return () => {
       live = false;
-      window.removeEventListener("pagehide", stopCapture);
-      stopCapture();
-      socketRef.current?.close();
+      window.removeEventListener("pagehide", exitSession);
+      exitSession();
     };
   }, []);
 
@@ -98,15 +117,18 @@ export function App() {
   }
 
   function handleServerMessage(message: ServerMessage): void {
+    // End keeps the socket open for the outcome, but revokes voice immediately.
+    const signal = playback.current?.signal;
     switch (message.type) {
       case "session":
+        if (!signal) return;
         providerRef.current = includeVoice && message.voiceProvider === voiceProvider ? voiceProvider : "none";
         setDisclaimer(message.disclaimer);
         setMessages([{ id: messageId("assistant"), role: "assistant", text: message.opening }]);
         setActive(true);
         setStarting(false);
         setStatus("");
-        if (providerRef.current === "browser") speak(message.opening);
+        if (providerRef.current === "browser") speak(message.opening, signal);
         break;
       case "patient_transcript":
         setMessages((current) => [
@@ -115,6 +137,7 @@ export function App() {
         ]);
         break;
       case "assistant_delta":
+        if (!signal) return;
         document.body.classList.add("speaking");
         setMessages((current) => {
           const last = current.at(-1);
@@ -128,28 +151,27 @@ export function App() {
         });
         break;
       case "assistant_audio":
-        if (["openai", "gemini"].includes(providerRef.current)) playBase64Audio(message.audio, message.mimeType);
+        if (signal && ["openai", "gemini"].includes(providerRef.current)) {
+          playBase64Audio(message.audio, message.mimeType, signal);
+        }
         break;
       case "crisis":
         setCrisisTier(3);
         setStatus(message.message);
         break;
       case "turn":
+        if (!signal) return;
         document.body.classList.remove("speaking", "listening");
         settleStreamingMessage(message.turn.assistant.utterance);
         setTopics(message.turn.topics);
         setCrisisTier(previous => previous === 3 ? 3 : message.turn.crisis.tier);
         setStatus("");
-        if (providerRef.current === "browser") speak(message.turn.assistant.utterance);
+        if (providerRef.current === "browser") speak(message.turn.assistant.utterance, signal);
         break;
       case "outcome":
-        stopCapture();
-        setEnding(false);
+        exitSession();
         setOutcome(message.outcome);
-        setActive(false);
         setStatus("Session ended.");
-        socketRef.current?.close();
-        socketRef.current = null;
         break;
       case "status":
         setStatus(message.message);
@@ -164,7 +186,8 @@ export function App() {
 
   async function startSession(): Promise<void> {
     if (!selectedModel || starting) return;
-    socketRef.current?.close();
+    if (socketRef.current) exitSession();
+    playback.current = new AbortController();
     setStarting(true);
     setOutcome(null);
     setCrisisTier(0);
@@ -176,7 +199,7 @@ export function App() {
     }, () => {
       if (socketRef.current !== socket) return;
       socketRef.current = null;
-      stopCapture();
+      stopMedia();
       setActive(false);
       setStarting(false);
       setEnding(false);
@@ -185,13 +208,15 @@ export function App() {
     socketRef.current = socket;
     try {
       await socket.connect(credential);
+      if (socketRef.current !== socket) return;
       socket.send({ type: "start", model: selectedModel, includeHistory, includeVoice });
       setIncludeVoice(false);
       setCredential("");
       setIncludeHistory(false);
     } catch (error) {
+      if (socketRef.current !== socket) return;
+      exitSession();
       setStatus((error as Error).message);
-      setStarting(false);
     }
   }
 
@@ -240,7 +265,7 @@ export function App() {
   }
 
   function endSession(): void {
-    stopCapture();
+    stopMedia();
     setEnding(true);
     socketRef.current?.send({ type: "end" });
     setStatus("Wrapping up…");

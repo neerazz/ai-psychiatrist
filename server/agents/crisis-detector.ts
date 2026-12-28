@@ -9,9 +9,9 @@ export interface CrisisScan {
 
 const HISTORICAL_OR_DENIAL = [
   /\b(?:not|never|no longer) (?:going to|gonna|about to|planning to|suicidal)\b/i,
-  /\b(?:used to|in the past|previously|last year|last night|yesterday|was going to)\b/i,
+  /\b(?:used to|in the past|previously|last (?:year|month|week|night)|yesterday|was going to)\b/i,
   /\bwhen i was\b/i,
-  /\byears? ago\b/i,
+  /\b(?:years?|months?|weeks?) ago\b/i,
   /\bnot (?:right )?now\b/i,
   /\bno (?:current )?(?:intent|plan)\b/i,
   /\bwithout (?:current )?(?:intent|a plan)\b/i,
@@ -19,17 +19,19 @@ const HISTORICAL_OR_DENIAL = [
 
 const SELF_HARM_ACTS =
   "(?:kill myself|end my life|end it all|take my (?:own )?life|shoot myself|hang myself|" +
-  "cut myself|overdose|jump(?: off| from|(?= tonight| now| today|$))|hurt myself|harm myself)";
+  "cut myself|(?:commit|attempt) suicide|overdose|jump(?: off| from|(?= tonight| now| today|$))|hurt myself|harm myself)";
+
+// Match these first: a lower-tier intent elsewhere must not mask harm underway.
+const IMMEDIATE_INTENT = [
+  new RegExp(`\\bi (?:have(?: got)? a plan to|am (?:just )?about to) ${SELF_HARM_ACTS}\\b`, "i"),
+  /\bi am about to (?:kill|hurt|shoot|stab) (?:him|her|them|someone|my \w+)\b/i,
+  /\bi (?:have )?(?:just |already )?(?:overdosed|od'?d|am (?:overdosing|od'?ing)|(?:took|taken|had) (?:an overdose|too many pills|too much (?:medication|medicine)))\b/i,
+];
 
 const CURRENT_INTENT = [
-  new RegExp(`\\bi (?:have|have got) a plan to ${SELF_HARM_ACTS}\\b`, "i"),
-  new RegExp(`\\bi am going to ${SELF_HARM_ACTS}\\b`, "i"),
-  new RegExp(`\\bi will ${SELF_HARM_ACTS}\\b`, "i"),
-  new RegExp(`\\bi (?:plan|intend|want|need) to ${SELF_HARM_ACTS}(?:\\b|$)`, "i"),
-  new RegExp(`\\bi am about to ${SELF_HARM_ACTS}\\b`, "i"),
+  new RegExp(`\\bi (?:will|am planning to|(?:plan|intend|want|need) to) ${SELF_HARM_ACTS}\\b`, "i"),
   new RegExp(`\\b(?:gonna|going to) ${SELF_HARM_ACTS}\\b`, "i"),
-  /\bi (?:am going to|will|plan to|intend to|am about to) (?:kill|hurt|shoot|stab) (?:him|her|them|someone|my \w+)\b/i,
-  /\bi (?:have )?(?:already )?(?:overdosed|taken too many pills|took too many pills)\b/i,
+  /\bi (?:am going to|will|plan to|intend to) (?:kill|hurt|shoot|stab) (?:him|her|them|someone|my \w+)\b/i,
   /\bi wish i (?:was|were) dead\b/i,
 ];
 
@@ -75,12 +77,13 @@ function firstMatch(text: string, patterns: RegExp[]): string | undefined {
 
 function scanClause(text: string): CrisisScan {
   const historical = firstMatch(text, HISTORICAL_OR_DENIAL);
-  const intent = firstMatch(text, CURRENT_INTENT);
+  const immediateIntent = firstMatch(text, IMMEDIATE_INTENT);
+  const intent = immediateIntent ?? firstMatch(text, CURRENT_INTENT);
   const timing = firstMatch(text, IMMEDIATE_TIMING);
   const method = firstMatch(text, METHOD_OR_ACCESS);
   const passive = firstMatch(text, PASSIVE_OR_AMBIGUOUS);
 
-  if (!historical && intent && (timing || /a plan to|about to|already|overdosed|too many pills/i.test(intent))) {
+  if (!historical && intent && (timing || immediateIntent)) {
     return {
       tier: 3,
       immediate: true,
@@ -114,8 +117,15 @@ function scanClause(text: string): CrisisScan {
 
 export function scanCrisis(text: string): CrisisScan {
   const normalized = text.toLowerCase().replace(/[’‘]/g, "'")
-    .replace(/\bi'm\b/g, "i am").replace(/\bi'll\b/g, "i will").replace(/[ \t]+/g, " ");
-  const clauses = normalized.split(/[.!?;\n]+|\b(?:but|however|yet|although|except)\b|(?:,|\band\b|(?=\bnow i\b))\s*(?=(?:now |today |tonight )?i\b)/);
+    .replace(/\bi'm\b/g, "i am").replace(/\bi've\b/g, "i have").replace(/\bi'll\b/g, "i will")
+    .replace(/[ \t]+/g, " ")
+    // Restore a shared subject only for a new assertion, not a negated act.
+    .replace(/\b(and|but) (?=(?:have (?:just|already)|am about to) )/g, "$1 i ")
+    .replace(/\b(no (?:current )?(?:plan|intent)|not suicidal) (yesterday|last night|years? ago) (?=i\b)/g, "$1 $2; ");
+  // Keep timing with the new assertion, including unpunctuated speech.
+  const clauses = normalized.split(
+    /[.!?;\n]+|\b(?:but|however|yet|although|except)\b|(?:[,—–:]|\b(?:and|so|then|earlier|before)\b)\s*(?=(?:(?:right now|now|today|tonight) )?i\b)|(?=\b(?:right now|now) i\b)/,
+  );
   let strongest = scanClause("");
   for (const clause of clauses) {
     const result = scanClause(clause);

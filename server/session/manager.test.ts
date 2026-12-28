@@ -151,6 +151,36 @@ it("treats a stated plan as immediate without a time", () => {
   expect(scanCrisis("I have a plan to kill myself")).toMatchObject({ tier: 3, immediate: true });
   expect(scanCrisis("Yesterday I have a plan to kill myself").immediate).toBe(false);
 });
+it.each([
+  "I will hurt myself tonight I promise", "I had no plan yesterday I am about to commit suicide",
+  "I am not suicidal and have just overdosed", "I have just taken an overdose", "I’m ODing",
+  "I had no plan earlier I just overdosed", "I wasn't suicidal before and I'm going to commit suicide tonight",
+  "I was going to call someone earlier but now I'm about to attempt suicide",
+  "I just overdosed", "I’ve just overdosed", "I just took an overdose", "I am overdosing",
+  "I just took too many pills", "I've taken too much medication", "I just OD'd",
+  "I am about to commit suicide", "I’m going to commit suicide tonight", "I'll attempt suicide now",
+  "I’m planning to take my own life tonight", "I’m about to end my life",
+  "I had no plan earlier — I just overdosed", "I was not suicidal before and right now I'm about to commit suicide",
+  "Years ago I felt safe, today I will hurt myself", "I had no plan then so I am about to kill myself",
+  "I want to hurt myself because I just overdosed", "I will hurt myself because I am about to commit suicide",
+])("recognizes immediate danger: %s", text => {
+  expect(scanCrisis(text)).toMatchObject({ tier: 3, immediate: true });
+});
+it.each([
+  "I just overdosed years ago", "I overdosed last month", "I am not about to commit suicide",
+  "I was about to commit suicide yesterday", "I did not just overdose", "I read about suicide prevention",
+  "I was going to commit suicide last night", "I am not planning to take my own life tonight",
+])("does not escalate historical, denied or informational language: %s", text => {
+  expect(scanCrisis(text).immediate).toBe(false);
+});
+it.each(["I just overdosed", "I am about to commit suicide"])("bypasses model review: %s", async transcript => {
+  const f = fixture(); await f.createSession();
+  const turn = await f.processTurn("demo", { transcript });
+  expect(turn.crisis).toMatchObject({ tier: 3, immediate: true });
+  expect(turn.assistant.utterance).toContain("988");
+  expect(f.team.reviewCrisis).not.toHaveBeenCalled();
+  expect(f.team.streamAssistant).not.toHaveBeenCalled();
+});
 it("keeps a death wish at least tier two", () => {
   expect(scanCrisis("I wish I was dead because I already overdosed").immediate).toBe(true);
   expect(scanCrisis("I wish I was dead")).toMatchObject({ tier: 2, immediate: false });
