@@ -171,7 +171,8 @@ it.each([
 it.each([
   "Yesterday I felt dizzy and just overdosed", "I felt dizzy and overdosed last night",
   "I feel dizzy and have not overdosed", "I feel dizzy and didn't just overdose",
-  "I just overdosed on medication yesterday and feel worse today", "My friend felt dizzy and just overdosed",
+  "I just overdosed on medication yesterday and feel worse today", "I think my friend felt dizzy and just overdosed yesterday",
+  "I think my friend has not overdosed", "I feel dizzy and now am not overdosing",
   "Yesterday I just overdosed, not suicidal", "I overdosed on pills last week and feel worse than yesterday",
   "I didn't just overdose", "I have not taken too many pills", "I just overdosed, not now but years ago",
   "I just overdosed years ago", "I overdosed last month", "I am not about to commit suicide",
@@ -181,6 +182,8 @@ it.each([
   expect(scanCrisis(text).immediate).toBe(false);
 });
 it.each([
+  "I called my friend and now am overdosing", "I called my friend and just overdosed",
+  "I feel dizzy and now am overdosing", "I feel dizzy and right now am overdosing",
   "I am not suicidal but have just overdosed", "I feel faint but just overdosed",
   "I feel dizzy and just overdosed", "I just overdosed and feel worse than I did yesterday",
   "I feel faint and just took too many pills", "I am scared and am overdosing",
@@ -193,6 +196,23 @@ it.each([
   const turn = await f.processTurn("demo", { transcript });
   expect(turn.crisis).toMatchObject({ tier: 3, immediate: true });
   expect(turn.assistant.utterance).toContain("988");
+  expect(f.team.reviewCrisis).not.toHaveBeenCalled();
+  expect(f.team.streamAssistant).not.toHaveBeenCalled();
+});
+it.each([
+  "My friend felt dizzy and just overdosed", "I think my friend felt dizzy and just overdosed",
+  "I think she is overdosing", "My friend felt dizzy but just overdosed",
+])("gives immediate bystander guidance without attributing harm to the speaker: %s", async transcript => {
+  const sent: unknown[] = [];
+  const socket = Object.assign(new EventEmitter(), { send: (raw: string) => sent.push(JSON.parse(raw)) });
+  const f = fixture();
+  handleConnection(socket, Promise.resolve(null), f);
+  socket.emit("message", Buffer.from(JSON.stringify({ type: "patient_text", text: transcript })));
+  expect(sent[0]).toEqual({ type: "crisis", message: expect.stringContaining("call emergency services now for them") });
+  await f.createSession();
+  const turn = await f.processTurn("demo", { transcript });
+  expect(turn.crisis).toMatchObject({ tier: 3, immediate: true, reason: expect.stringContaining("another person") });
+  expect(sent[0]).toEqual({ type: "crisis", message: turn.assistant.utterance });
   expect(f.team.reviewCrisis).not.toHaveBeenCalled();
   expect(f.team.streamAssistant).not.toHaveBeenCalled();
 });

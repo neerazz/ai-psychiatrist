@@ -38,6 +38,12 @@ const CRISIS_MESSAGE =
   "I’m really glad you said this. I can’t keep you safe by myself—please call emergency services " +
   "now or call/text 988 in the US or Canada, and move near a trusted person while you do that. Are you able to make that call?";
 
+export function crisisMessage(scan: ReturnType<typeof scanCrisis>): string {
+  return scan.thirdPartyOverdose
+    ? "If someone may have overdosed, call emergency services now for them. Give their location and follow the dispatcher's instructions."
+    : CRISIS_MESSAGE;
+}
+
 export interface CreatedSession {
   sessionId: string;
   openingLine: string;
@@ -196,7 +202,7 @@ export function createSessionManager(deps: SessionManagerDependencies) {
         index: state.record.turns.length,
         at: deps.now().toISOString(),
         patient: { transcript: patient.transcript, audioAffect: patient.affect },
-        assistant: { utterance: CRISIS_MESSAGE },
+        assistant: { utterance: crisisMessage(scan) },
         crisis,
         topics: topicSnapshot(state.topics),
       };

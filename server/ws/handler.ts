@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import { z } from "zod";
 import { scanCrisis } from "../agents/crisis-detector.js";
-import { CRISIS_MESSAGE } from "../session/manager.js";
+import { crisisMessage } from "../session/manager.js";
 import { getVoiceProvider } from "../voice/provider.js";
 import { createSession, endSession, processTurn, discardSession } from "../session/manager.js";
 import type { AffectSignals } from "../session/types.js";
@@ -147,9 +147,10 @@ export function handleConnection(
     try { msg = incoming.parse(JSON.parse(raw.toString())); }
     catch { return send({ type: "error", message: "Malformed message." }); }
     // A slow previous turn must not delay visible emergency guidance.
-    if (msg.type === "patient_text" && scanCrisis(msg.text).immediate) {
+    const scan = msg.type === "patient_text" ? scanCrisis(msg.text) : undefined;
+    if (scan?.immediate) {
       audioGeneration++;
-      send({ type: "crisis", message: CRISIS_MESSAGE });
+      send({ type: "crisis", message: crisisMessage(scan) });
     }
     if (pending >= 8) return send({ type: "error", message: "Too many pending requests." });
     pending++;
